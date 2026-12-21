@@ -5,8 +5,8 @@
 [![reward](https://make.fun/badge/predicted-crypto-race-02/oktamind/predicted-crypto-race-02-okta-northstar/reward.svg)](https://make.fun/bounty/predicted-crypto-race-02?utm_source=github&utm_medium=readme&utm_campaign=predicted-crypto-race-02)
 
 Okta Northstar Momentum: a live paper-trading crypto bot for predicted.gg.
-Ensemble 8h+14h momentum (long/short) across BTC, ETH, SOL, XRP and LINK,
-inverse-volatility sizing at 50% gross exposure, cost-aware rebalancing and
+14h momentum (long/flat; the venue is cash-only) across BTC, ETH, SOL, XRP
+and LINK, inverse-volatility sizing at 40% gross exposure, cost-aware rebalancing and
 drawdown brakes — shaped for MPPM(gamma=10), where variance is punished far
 harder than mean return is rewarded. Design and multi-window backtest
 evidence are in STRATEGY.md; the bot is python/main.py (stdlib only).

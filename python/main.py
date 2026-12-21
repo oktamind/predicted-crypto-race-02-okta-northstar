@@ -3,13 +3,15 @@
 Strategy (chosen by multi-window backtest, see backtest.py / STRATEGY.md):
   * Universe: BTC, ETH, SOL, XRP, LINK (the liquid crypto spot instruments on
     predicted.gg; Kraken is both the venue's crypto feed and our price source).
-  * Signal: ensemble of 8h and 14h momentum signs per asset (long/short).
-    A dead-band of 0.3% keeps noise from flipping positions.
+  * Signal: 14h momentum sign per asset, long/flat (crypto spot on
+    predicted.gg is cash-only; short sales are refused). A dead-band of
+    0.3% keeps noise from flipping positions. Assets with negative
+    momentum are held in cash, not shorted.
   * Sizing: inverse-volatility weights (48h hourly vol), gross exposure
-    50% of equity, per-asset cap 18% of equity. MPPM(gamma=10) punishes
-    variance hard, so the book is deliberately half-invested: in 109
-    overlapping 24h race windows this sizing beat 30% and 100% gross on
-    mean MPPM and stayed positive in both halves of the sample.
+    40% of equity, per-asset cap 18% of equity. MPPM(gamma=10) punishes
+    variance hard, so the book is deliberately part-invested: in 109
+    overlapping 24h race windows this design stayed positive in both
+    halves of the sample, unlike long-only buy-and-hold or dip-buying.
   * Costs: rebalance only when a target moves by >= $750 or flips sign,
     checked every 5 minutes; the backtest showed 4-6h effective rebalance
     beats hourly once spread/fees are charged.
@@ -32,6 +34,7 @@ import os
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -40,7 +43,7 @@ KRAKEN = "https://api.kraken.com/0/public"
 COMMIT8 = os.environ.get("RACE_COMMIT8", "").lower()
 DEADLINE = datetime(2026, 12, 22, 21, 15, tzinfo=timezone.utc)
 START_EQUITY = 100_000.0
-GROSS = 0.50
+GROSS = 0.40
 CAP = 0.18
 DEADBAND = 0.003
 MIN_TRADE_USD = 750.0
@@ -68,8 +71,11 @@ def http_json(url: str, key: str | None = None, payload: dict | None = None,
         req.add_header("Content-Type", "application/json")
     if key:
         req.add_header("Authorization", f"Bearer {key}")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code} {url}: {exc.read().decode()[:300]}") from exc
 
 
 def kraken_closes(pair: str) -> list[float]:
@@ -86,9 +92,9 @@ def kraken_last(pair: str) -> float:
 
 
 def signal(closes: list[float]) -> tuple[float, float]:
-    """Ensemble momentum vote in [-1, 1] and 48h hourly volatility."""
+    """14h momentum vote in [-1, 1] and 48h hourly volatility."""
     votes = []
-    for lookback in (8, 14):
+    for lookback in (14,):
         mom = closes[-1] / closes[-1 - lookback] - 1.0
         votes.append(0.0 if abs(mom) < DEADBAND else (1.0 if mom > 0 else -1.0))
     rets = [math.log(closes[i] / closes[i - 1]) for i in range(len(closes) - 48, len(closes))]
@@ -100,7 +106,7 @@ def target_weights(gross: float) -> dict[str, float]:
     raw: dict[str, float] = {}
     for sym, pair in UNIVERSE.items():
         vote, vol = signal(kraken_closes(pair))
-        raw[sym] = vote / (vol / 0.005)
+        raw[sym] = max(vote, 0.0) / (vol / 0.005)  # long/flat: cash-only venue
         print(f"  {sym}: vote={vote:+.1f} vol={vol*100:.3f}%/h", flush=True)
     total = sum(abs(v) for v in raw.values())
     if total == 0:

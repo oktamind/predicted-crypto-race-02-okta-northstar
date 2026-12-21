@@ -34,7 +34,7 @@ def mppm(r1: float, r2: float, gamma: float = 10) -> float:
     return (365 / (1 - gamma)) * math.log(sum(g) / 2)
 
 
-def simulate(closes, lookbacks=(8, 14), gross=0.50, thr=0.003,
+def simulate(closes, lookbacks=(14,), gross=0.40, thr=0.003,
              cost_bp=5, rebalance_h=6):
     syms = list(closes)
     n = len(next(iter(closes.values())))
@@ -58,7 +58,7 @@ def simulate(closes, lookbacks=(8, 14), gross=0.50, thr=0.003,
                 raw = {}
                 for s in syms:
                     vote, vol = signal(i, s)
-                    raw[s] = vote / (vol / 0.005)
+                    raw[s] = max(vote, 0.0) / (vol / 0.005)  # long/flat, cash-only venue
                 total = sum(abs(v) for v in raw.values())
                 target = {s: (gross * raw[s] / total if total else 0.0) for s in syms}
                 turnover = sum(abs(target[s] - weights[s]) for s in syms)
@@ -85,8 +85,8 @@ def report(name, results):
 if __name__ == "__main__":
     closes = fetch_closes()
     print("bars:", len(next(iter(closes.values()))))
-    for gross in (0.30, 0.45, 0.50, 0.60):
-        report(f"mom 8+14 gross={gross} rb=6h", simulate(closes, gross=gross))
-    report("mom 12 only gross=0.50", simulate(closes, lookbacks=(12,)))
-    report("mom 8+14 gross=0.50 cost=10bp", simulate(closes, cost_bp=10))
-    report("mom 8+14 gross=0.50 rb=1h", simulate(closes, rebalance_h=1))
+    for gross in (0.25, 0.40, 0.60):
+        report(f"mom14 long/flat gross={gross} rb=6h", simulate(closes, gross=gross))
+    report("mom 8+14 long/flat gross=0.40", simulate(closes, lookbacks=(8, 14)))
+    report("mom14 long/flat gross=0.40 cost=10bp", simulate(closes, cost_bp=10))
+    report("mom14 long/flat gross=0.40 rb=1h", simulate(closes, rebalance_h=1))
