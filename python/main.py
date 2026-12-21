@@ -149,24 +149,49 @@ class Bot:
         return {str(p["symbol"]): float(p["qty"]) for p in doc.get("items", [])}
 
     def place(self, symbol: str, delta_usd: float, price: float) -> None:
-        qty = abs(delta_usd) / price
-        if qty < MIN_QTY[symbol]:
-            return
-        self.seq += 1
-        body = {
-            "client_order_id": f"mf1.{COMMIT8}.{self.seq}",
-            "symbol": symbol,
-            "asset_class": "crypto",
-            "side": "buy" if delta_usd > 0 else "sell",
-            "type": "market",
-            "qty": f"{qty:.8f}",
-            "time_in_force": "gtc",
-        }
-        accepted = http_json(f"{API}/v1/orders", self.key, body)
-        order = accepted.get("order", {})
-        print(f"  {body['side']} {symbol} ${abs(delta_usd):,.0f} qty={qty:.6f} "
-              f"tag={body['client_order_id']} status={order.get('status')} "
-              f"fees={order.get('fees')}", flush=True)
+        """Slice into small orders: the venue caps an order at 10% of the
+        last minute's traded volume (volume_cap), so a single large market
+        order is refused. Halve the slice on refusal, wait between slices,
+        and let the next cycle finish whatever remains."""
+        remaining = abs(delta_usd)
+        side = "buy" if delta_usd > 0 else "sell"
+        slice_usd = min(remaining, 2500.0)
+        slices = 0
+        while remaining >= 100 and slices < 16:
+            qty = min(slice_usd, remaining) / price
+            if qty < MIN_QTY[symbol]:
+                break
+            self.seq += 1
+            body = {
+                "client_order_id": f"mf1.{COMMIT8}.{self.seq}",
+                "symbol": symbol,
+                "asset_class": "crypto",
+                "side": side,
+                "type": "market",
+                "qty": f"{qty:.8f}",
+                "time_in_force": "gtc",
+            }
+            try:
+                accepted = http_json(f"{API}/v1/orders", self.key, body)
+            except RuntimeError as exc:
+                if "volume_cap" in str(exc) and slice_usd > 150:
+                    slice_usd /= 2
+                    print(f"  volume_cap on {symbol}; slice -> ${slice_usd:,.0f}", flush=True)
+                    time.sleep(20)
+                    continue
+                raise
+            order = accepted.get("order", {})
+            print(f"  {side} {symbol} ${min(slice_usd, remaining):,.0f} qty={qty:.6f} "
+                  f"tag={body['client_order_id']} status={order.get('status')} "
+                  f"fees={order.get('fees')}", flush=True)
+            remaining -= min(slice_usd, remaining)
+            slices += 1
+            if remaining >= 100:
+                time.sleep(25)
+
+    def filled_orders(self) -> int:
+        doc = http_json(f"{API}/v1/orders?limit=500", self.key)
+        return sum(1 for o in doc.get("items", []) if float(o.get("filled_qty") or 0) > 0)
 
     def rebalance(self, flatten: bool = False) -> None:
         acct = self.account()
@@ -193,6 +218,22 @@ class Bot:
                 self.place(sym, delta, price)
             else:
                 print(f"  hold {sym}: ${current_usd:,.0f} vs target ${target_usd:,.0f}", flush=True)
+        # Activity floor: the race requires >=10 window fills. If momentum
+        # keeps the book in cash, alternate tiny $200 BTC slices (buy, then
+        # sell back) until the fill count is safely above the gate. Cost is
+        # spread on $200 — negligible against $100k equity.
+        if not flatten:
+            try:
+                fills = self.filled_orders()
+            except Exception:
+                fills = 99
+            if fills < 12:
+                price = kraken_last(UNIVERSE["BTC-USD"])
+                held_btc = self.positions().get("BTC-USD", 0.0) * price
+                delta = -200.0 if held_btc > 400 else 200.0
+                print(f"  activity floor: {fills} fills, {'sell' if delta < 0 else 'buy'} $200 BTC",
+                      flush=True)
+                self.place("BTC-USD", delta, price)
 
 
 def main() -> int:

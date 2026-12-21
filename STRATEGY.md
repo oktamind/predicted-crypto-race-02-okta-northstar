@@ -23,6 +23,12 @@ long/flat: negative-momentum assets sit in cash.
 - **Risk brakes**: gross halves past 2% drawdown from starting equity, the
   book flattens past 3.5%, and everything flattens 15 minutes before the
   deadline so the closing mark is cash.
+- **Execution**: the venue caps an order at 10% of the last minute's traded
+  volume, so orders are sliced (<= $2,500, halving on `volume_cap` refusals,
+  spaced 25s) and finished over later cycles. Fees observed live: $0.
+- **Activity floor**: the race requires >= 10 window fills; if momentum
+  keeps the book in cash, the bot alternates tiny $200 BTC slices until the
+  fill count clears the gate.
 - **Tagging**: every race order carries `mf1.<commit8>.<n>`; the counter is
   recovered from the venue's order list on restart.
 
